@@ -77,8 +77,8 @@ Please read these before installing.
 
 - **Studio only.** Built and tested against DaVinci Resolve **Studio**. The free
   version has not been tested at all.
-- **Resolve 21 only.** Validated on 21.0.0, 21.0.3, 21.0.4, and the installed
-  21.1 Studio build. Because sites are located by signature, newer 21.x point
+- **Resolve 21 only.** Validated on 21.0.0, 21.0.3, 21.0.4, 21.1, and 21.2.1
+  Studio builds. Because sites are located by signature, newer 21.x point
   releases *should* work, but unrecognised builds are refused without changes.
   **If the patcher refuses, or something misbehaves, please [file an
   issue](../../issues)** with your exact Resolve version and the output of

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- Added support for DaVinci Resolve Studio 21.2.1 by making `gate1_dispatch` register-independent (`r8d`–`r15d`) with Capstone verification and dynamic register extraction (`r12` in 21.2.1, `r15` in 21.0–21.1).
+- Added unit tests for `gate1_dispatch` register flexibility and non-`cmp` ModRM rejection.
+
 ## 0.2.0
 
 - Replaced the legacy in-place lifecycle with generation-bound, transactional apply, revert, and status handling.

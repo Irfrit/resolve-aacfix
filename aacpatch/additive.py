@@ -30,7 +30,7 @@ import sys
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
 
 from .elfmap import ElfMap
-from .sites import SIGNATURES, MKV_SIGNATURES
+from .sites import SIGNATURES, MKV_SIGNATURES, _R32_TO_R64
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -88,6 +88,29 @@ def resolve_addresses(buf, em):
             raise LookupError(f"non-immediate branch target at {va(o):#x}: "
                               f"'{insn.mnemonic} {insn.op_str}'") from e
 
+    def cmp_reg_of(o, want_imm):
+        """Return the 64-bit register name (e.g. 'r12', 'r15') of the
+        `cmp r{8..15}d, <want_imm>` instruction at file offset o."""
+        insn = next(cs.disasm(buf[o:o + 15], va(o), count=1), None)
+        if insn is None or insn.mnemonic != "cmp":
+            found = f"'{insn.mnemonic} {insn.op_str}'" if insn else "nothing"
+            raise LookupError(f"expected cmp at {va(o):#x}, found {found}")
+        ops = insn.op_str.replace(",", "").split()
+        if len(ops) != 2:
+            raise LookupError(f"unexpected cmp operands at {va(o):#x}: '{insn.op_str}'")
+        try:
+            imm = int(ops[1], 0)
+        except ValueError as e:
+            raise LookupError(
+                f"non-immediate cmp operand at {va(o):#x}: '{insn.op_str}'") from e
+        if imm != want_imm:
+            raise LookupError(
+                f"expected cmp immediate {want_imm:#x} at {va(o):#x}, found {imm:#x}")
+        reg64 = _R32_TO_R64.get(ops[0])
+        if reg64 is None:
+            raise LookupError(f"unsupported gate1 register '{ops[0]}' at {va(o):#x}")
+        return reg64
+
     g1 = _sig("gate1_dispatch").locate(buf, em)      # '.mp3' cmp (anchor)
     g2 = _sig("gate2_count").locate(buf, em)
     g3a = _sig("gate3a_fetch").locate(buf, em)
@@ -97,6 +120,7 @@ def resolve_addresses(buf, em):
     return {
         # gate1: match the '.mp3' cmp; AAC -> FFmpeg handler (the '.mp3' je target)
         "g1_site":    va(g1),
+        "g1_reg":     cmp_reg_of(g1, 0x2e6d7033),
         "g1_target":  target_of(g1 + 7, {"je"}),
         # gate2: after the insert_range call; rbx = map; call target = insert_range
         "after_call": va(g2 + 18),
@@ -194,7 +218,7 @@ def build_patch_args(a, mkv_addrs=None, probe_addr=None, mkv=False,
 
     args = [
         "-M", f"addr={a['g1_site']:#x}",
-        "-P", R("r15", AAC_FOURCC,   a["g1_target"]),
+        "-P", R(a.get("g1_reg", "r15"), AAC_FOURCC,   a["g1_target"]),
         "-M", f"addr={a['a_site']:#x}",
         "-P", R("rcx", AAC_CODEC_ID, a["fetch"]),
         "-M", f"addr={a['b_site']:#x}",
@@ -285,7 +309,8 @@ def main(argv):
 
     print("resolved addresses:")
     for k, v in a.items():
-        print(f"  {k:12} 0x{v:x}")
+        val = f"0x{v:x}" if isinstance(v, int) else str(v)
+        print(f"  {k:12} {val}")
     print("\ne9tool:", " ".join(cmd[1:]))
     tail = [l for l in res.stdout.splitlines()
             if any(t in l for t in ("num_patched ", "error", "time_elapsed"))]

@@ -112,3 +112,46 @@ def test_equal_length_edit_is_enforced():
     # An in-place edit of a different length would shift every following byte.
     with pytest.raises(ValueError, match="length"):
         Signature(name="t", pattern="90", orig=b"\x01\x02", new=b"\x03")
+
+
+# --- gate1_dispatch register flexibility (Resolve 21.0-21.1 vs 21.2.1) ---
+
+def _gate1_sig():
+    from aacpatch.sites import SIGNATURES
+    return next(s for s in SIGNATURES if s.name == "gate1_dispatch")
+
+
+@pytest.mark.parametrize("modrm,expected_reg", [
+    (0xff, "r15"),   # Resolve 21.0 - 21.1: cmp r15d, '.mp3'
+    (0xfc, "r12"),   # Resolve 21.2.1:      cmp r12d, '.mp3'
+    (0xf8, "r8"),
+])
+def test_gate1_accepts_any_r8_r15_register(modrm, expected_reg):
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+    from aacpatch.additive import build_patch_args
+
+    # cmp r{8..15}d, 0x2e6d7033 ; je +0x105
+    code = bytes([0x41, 0x81, modrm]) + b"\x33\x70\x6d\x2e\x0f\x84\x05\x01\x00\x00"
+    em = FakeElfMap(len(code))
+    sig = _gate1_sig()
+    off = sig.locate(code, em)
+    assert off == 0
+    cs = Cs(CS_ARCH_X86, CS_MODE_64)
+    assert sig.verify(cs, off, em, code)
+
+    args = build_patch_args({
+        "g1_site": 0x400000, "g1_reg": expected_reg, "g1_target": 0x400112,
+        "a_site": 0x400200, "fetch": 0x400220,
+        "b_site": 0x400300, "copy": 0x400320,
+        "after_call": 0x400400, "insert": 0x400420,
+    })
+    assert f"redirect({expected_reg}," in args[3]
+
+
+def test_gate1_rejects_non_cmp_modrm():
+    # 41 81 c0 = add r8d, 0x2e6d7033 (matches byte pattern, must fail verifier)
+    code = bytes([0x41, 0x81, 0xc0]) + b"\x33\x70\x6d\x2e\x0f\x84\x05\x01\x00\x00"
+    em = FakeElfMap(len(code))
+    sig = _gate1_sig()
+    with pytest.raises(LookupError, match="verification"):
+        sig.locate(code, em)

@@ -26,6 +26,10 @@ def _fourcc_le(s):
 
 # --- verifiers (capstone) ------------------------------------------------
 
+# Map 32-bit extended register names (r8d..r15d) to their 64-bit e9tool names.
+_R32_TO_R64 = {f"r{i}d": f"r{i}" for i in range(8, 16)}
+
+
 def _v_cmp_imm(reg, imm):
     """Return a verifier asserting the instruction at match start is
     `cmp <reg>, <imm>`."""
@@ -35,7 +39,30 @@ def _v_cmp_imm(reg, imm):
         if not insn or insn.mnemonic != "cmp":
             return False
         ops = insn.op_str.replace(",", "").split()
-        return len(ops) == 2 and ops[0] == reg and int(ops[1], 0) == imm
+        if len(ops) != 2 or ops[0] != reg:
+            return False
+        try:
+            return int(ops[1], 0) == imm
+        except ValueError:
+            return False
+    return check
+
+
+def _v_cmp_r8_r15_imm(imm):
+    """Return a verifier asserting the instruction at match start is
+    `cmp r{8..15}d, <imm>`."""
+    def check(cs, off, elfmap, buf):
+        va = elfmap.off_to_va(off)
+        insn = next(cs.disasm(buf[off:off + 15], va, count=1), None)
+        if not insn or insn.mnemonic != "cmp":
+            return False
+        ops = insn.op_str.replace(",", "").split()
+        if len(ops) != 2 or ops[0] not in _R32_TO_R64:
+            return False
+        try:
+            return int(ops[1], 0) == imm
+        except ValueError:
+            return False
     return check
 
 
@@ -48,16 +75,19 @@ SIGNATURES = [
 
     # GATE 1 -- dispatch.  Anchor on the stable '.mp3' branch: both '.mp3' and
     # 'flac' jump to the same IOAudioFFMPEGCodec handler that AAC must reach.
-    #   cmp r15d,'.mp3' ; je <FFmpeg-handler>
-    # The additive patcher trampolines this site ("if r15=='aac ' goto handler")
-    # and reads the handler address from the je at +7.  (Anchoring only on the
-    # '.mp3' branch keeps this robust to point releases that reorder the nearby
-    # spare/NONE branch, which the additive path never touches.)
+    #   cmp r{8..15}d,'.mp3' ; je <FFmpeg-handler>
+    # Resolve 21.0-21.1 allocated r15d here (41 81 ff); 21.2.1 allocated r12d
+    # (41 81 fc).  Wildcarding the ModRM byte tolerates register reallocation
+    # across point releases while capstone verifies the instruction and
+    # additive.py extracts the register dynamically.  (Anchoring only on the
+    # '.mp3' branch also keeps this robust to point releases that reorder the
+    # nearby spare/NONE branch, which the additive path never touches.)
     Signature(
         name="gate1_dispatch",
-        pattern="41 81 ff 33 70 6d 2e 0f 84 ?? ?? ?? ??",     # cmp '.mp3'; je
+        pattern="41 81 ?? 33 70 6d 2e 0f 84 ?? ?? ?? ??",     # cmp r{8..15}d,'.mp3'; je
         where="exec",
         kind="computed",
+        verify=_v_cmp_r8_r15_imm(0x2e6d7033),
         desc="route 'aac ' fourcc to IOAudioFFMPEGCodec (via the '.mp3' branch)",
     ),
 

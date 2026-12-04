@@ -216,3 +216,55 @@ jobs:
             video track, and raw `.aac`/`.ts`/`.flv` are not supported.
 
             Third-party components and their licenses: `THIRD-PARTY.md`.
+
+  # ------------------------------------------------------------------- AUR
+  aur:
+    needs: [package]
+    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: release-tarball, path: dist }
+
+      - name: publish resolve-aacfix-bin to AUR
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "$AUR_SSH_PRIVATE_KEY" ]; then
+            echo "::error::AUR_SSH_PRIVATE_KEY secret is not configured"
+            exit 1
+          fi
+
+          PKGVER="${TAG_NAME#v}"
+          SHA_FILE="dist/resolve-aacfix-${TAG_NAME}-linux-x86_64.tar.gz.sha256"
+          SHA256="$(awk '{print $1}' "$SHA_FILE")"
+          [ -n "$SHA256" ] || { echo "::error::failed to read sha256 from $SHA_FILE"; exit 1; }
+
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          ssh-keyscan -t ed25519,rsa aur.archlinux.org >> ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/aur -o IdentitiesOnly=yes"
+
+          git clone ssh://aur@aur.archlinux.org/resolve-aacfix-bin.git aur
+          cd aur
+          git config user.name "Patryk Rozanski"
+          git config user.email "patryk.rozanski@proton.me"
+
+          sed -i "s/^pkgver=.*/pkgver=${PKGVER}/" PKGBUILD
+          sed -i "s/^pkgrel=.*/pkgrel=1/" PKGBUILD
+          sed -i "s/^sha256sums=.*/sha256sums=('${SHA256}')/" PKGBUILD
+
+          docker run --rm -v "$PWD:/work" -w /work archlinux:base-devel \
+            su -s /bin/bash nobody -c "makepkg --printsrcinfo" > .SRCINFO
+
+          if git diff --quiet PKGBUILD .SRCINFO; then
+            echo "AUR package already at ${PKGVER}-1 with matching sha256"
+            exit 0
+          fi
+
+          git add PKGBUILD .SRCINFO
+          git commit -m "Update to ${PKGVER}"
+          git push origin master

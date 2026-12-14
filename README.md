@@ -6,6 +6,23 @@ Blackmagic ship Resolve with AAC removed for licensing reasons, so a great many
 ordinary `.mp4` and `.mov` files import with silent audio. This puts it back —
 without giving anything else up.
 
+## Installation
+
+### Arch Linux / Omarchy (AUR)
+
+```sh
+yay -S resolve-aacfix-bin
+# or: paru -S resolve-aacfix-bin
+```
+
+Installs the self-contained release payload under `/usr/lib/resolve-aacfix`, links
+`/usr/bin/aac-fix`, and sets up the systemd units, `tmpfiles.d` lock entry, and
+polkit action. On Omarchy, post-install automatically enables auto-reapply
+unless you previously ran `aac-fix auto disable`. Removing the package disables
+auto-reapply and cleanly reverts `/opt/resolve`.
+
+### Prebuilt Release Tarball (other distros)
+
 ```sh
 sha256sum -c resolve-aacfix-*.tar.gz.sha256
 tar -xzf resolve-aacfix-*.tar.gz
@@ -16,15 +33,18 @@ aac-fix auto status
 ```
 
 Download the tarball and its checksum from [Releases](../../releases). The
-installer copies the package to `/usr/lib/resolve-aacfix` and links
-`/usr/bin/aac-fix`; it needs only `python3` and `binutils`, because the release
-contains the rest.
+installer verifies `SHA256SUMS`, copies the package to `/usr/lib/resolve-aacfix`,
+and links `/usr/bin/aac-fix`; it needs only `python3` and `binutils` (plus
+`util-linux` for `flock`), because the release contains the rest.
+`install.sh` also accepts `--no-auto-reapply`, `--no-systemd`, and `--root DIR`.
 
-To undo it completely:
+To undo it completely (and revert Resolve back to stock):
 
 ```sh
 sudo ./uninstall.sh
 ```
+
+(`uninstall.sh --no-revert` removes the tooling without touching `/opt/resolve`.)
 
 > **The original reverse engineering, binary patches, and tooling were developed
 > with Claude Code; v0.2 lifecycle and packaging work was developed with
@@ -47,20 +67,6 @@ AAC is blocked in two places, and lifting either one alone achieves nothing:
 `aac-fix status` reports both, and warns about the half-installed case, because
 "binary patched, libs not" fails silently as no audio.
 
-On Omarchy, installation enables a systemd oneshot and a path trigger for
-`/opt/resolve/.omarchy-resolve.json`. After an Omarchy Resolve update completes,
-the fix verifies the new generation and reapplies. A running Resolve process
-causes a safe deferred result; an unsupported build fails without changing
-Resolve.
-
-```sh
-aac-fix auto status
-sudo aac-fix auto disable
-sudo aac-fix auto enable
-```
-
-`auto disable` persists across package upgrades until explicitly enabled again.
-
 **Every binary change is purely additive.** Each trampoline acts only when the
 value is AAC and otherwise lets the original instruction run untouched. No
 existing instruction is rewritten. AC-3, FLAC, ALAC, MP3, PCM, the `NONE` fourcc
@@ -70,6 +76,49 @@ restores the original binary byte-for-byte.
 Patch sites are found by **version-independent byte signatures**, not hardcoded
 offsets. On a build it does not recognise, the patcher refuses cleanly and writes
 nothing.
+
+## Safe Updates, Graceful Shutdown & Auto-Reapply
+
+The `v0.2` lifecycle is built so Resolve updates, interruptions, or running
+instances cannot leave `/opt/resolve` in a broken state:
+
+- **Transactional apply and revert:** Binary and library replacements are staged,
+  `fsync`'d, and swapped atomically under an exclusive lock
+  (`/run/lock/omarchy-resolve.lock`).
+- **Graceful interruption and crash recovery:** `SIGINT` and `SIGTERM` trigger a
+  clean rollback. If a run is killed abruptly (e.g. power loss or `SIGKILL`), a
+  durable journal (`journal.json`) recovers and rolls back on the next run so
+  Resolve is never left half-patched.
+- **Generation-bound backups:** Exact SHA-256 inventories of stock and patched
+  files are recorded per Resolve generation. If Resolve is updated underneath,
+  `uninstall` refuses to restore stale backups from an older build, and
+  re-running when already active is a no-op that preserves file timestamps.
+- **Running-process protection:** Manual `aac-fix install` / `uninstall` refuse
+  to run while DaVinci Resolve is open. Background auto-reapply records a safe
+  `deferred` result instead of patching a live process.
+- **Automatic reapply (systemd):** On Omarchy, installation enables
+  `resolve-aacfix-reapply.service` (boot oneshot, hardened systemd sandbox) and
+  `resolve-aacfix-reapply.path` (watches `/opt/resolve/.omarchy-resolve.json`).
+  After a Resolve update finishes, it verifies the payload manifest and new
+  generation and reapplies automatically, writing atomic status to
+  `/var/lib/resolve-aacfix/last-result.json`. A fixed polkit action
+  (`org.resolve-aacfix.reapply`) is also installed for privileged reapply.
+
+### CLI Reference
+
+```sh
+sudo aac-fix install [RESOLVE_ROOT]          # patch Resolve (default /opt/resolve)
+sudo aac-fix uninstall [RESOLVE_ROOT]        # restore verified stock originals
+aac-fix status [--json] [--require-active] [RESOLVE_ROOT]
+
+aac-fix auto status [--json] [--require-active]
+sudo aac-fix auto enable                     # enable boot + update watcher
+sudo aac-fix auto disable                    # persistent opt-out across upgrades
+```
+
+`auto disable` writes to `/etc/resolve-aacfix/auto.conf` and persists across
+package upgrades until explicitly enabled again. On non-Omarchy systems, re-run
+`sudo aac-fix install` after upgrading Resolve.
 
 ## Caveats
 
@@ -135,7 +184,7 @@ Needs `fakeroot`, `dpkg-deb`, `curl`, and roughly 8 GB of free disk.
 ## Building from source
 
 ```sh
-git clone https://github.com/josephg/resolve-aacfix && cd resolve-aacfix
+git clone https://github.com/Irfrit/resolve-aacfix && cd resolve-aacfix
 scripts/dev-setup.sh          # e9patch + trampoline, capstone/pyelftools, FFmpeg
 sudo ./aac-fix install
 ```

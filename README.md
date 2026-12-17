@@ -8,6 +8,12 @@ without giving anything else up.
 
 ## Installation
 
+> **Inspect before running with `sudo`.** Running third-party scripts as root is
+> always a risk, even when nothing malicious is intended. Before installing or
+> running `sudo aac-fix` / `sudo ./install.sh`, review the PKGBUILD, install
+> scripts, and files that will be installed on your system (or inspect the
+> source and build it yourself).
+
 ### Arch Linux / Omarchy (AUR)
 
 ```sh

@@ -13,13 +13,21 @@ without giving anything else up.
 ```sh
 yay -S resolve-aacfix-bin
 # or: paru -S resolve-aacfix-bin
+
+# Apply the patch (close DaVinci Resolve first; automatic if Resolve was installed via Omarchy)
+sudo aac-fix install
+aac-fix status
 ```
 
 Installs the self-contained release payload under `/usr/lib/resolve-aacfix`, links
 `/usr/bin/aac-fix`, and sets up the systemd units, `tmpfiles.d` lock entry, and
-polkit action. On Omarchy, post-install automatically enables auto-reapply
-unless you previously ran `aac-fix auto disable`. Removing the package disables
-auto-reapply and cleanly reverts `/opt/resolve`.
+polkit action. If `/opt/resolve/.omarchy-resolve.json` is present (DaVinci
+Resolve installed via Omarchy), post-install automatically runs `aac-fix auto
+enable`, which patches Resolve immediately and watches that marker to reapply
+after updates (unless you previously ran `aac-fix auto disable`). Otherwise (e.g.
+standard Arch Linux, or Resolve installed outside Omarchy), run `sudo aac-fix
+install` after installing and again after upgrading DaVinci Resolve. Removing the
+package disables auto-reapply and cleanly reverts `/opt/resolve`.
 
 ### Prebuilt Release Tarball (other distros)
 
